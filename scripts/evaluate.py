@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""
+Evaluation pipeline for RAG system.
+Generates golden dataset and tracks metrics across changes.
+"""
+
+import argparse
+import json
+import logging
+from pathlib import Path
+
+from src.pipeline.rag_pipeline import EvaluationPipeline, MultiHopHybridRAG
+from configs.settings import settings
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+
+
+def generate_golden_dataset(
+    output_path: str,
+    size: int = 100,
+    domains: list = None
+) -> None:
+    """Generate synthetic golden dataset using RAGAS or DeepEval."""
+    
+    if domains is None:
+        domains = [
+            "Company financial performance comparison",
+            "Supply chain risk disclosures",
+            "Capital expenditure analysis",
+            "Risk factor evolution",
+            "Revenue recognition changes",
+        ]
+    
+    # In production, use Ragas or DeepEval to generate
+    # For now, create template
+    dataset = []
+    
+    for i in range(size):
+        domain = domains[i % len(domains)]
+        item = {
+            "query": f"How did {domain} between companies? Provide comparative analysis.",
+            "ground_truth": f"Based on SEC 10-K filings, {domain} shows significant variation...",
+            "metadata": {
+                "domain": domain,
+                "complexity": "multi_hop" if "comparative" in domain.lower() else "single_hop"
+            }
+        }
+        dataset.append(item)
+    
+    with open(output_path, "w") as f:
+        json.dump(dataset, f, indent=2)
+    
+    logger.info(f"Generated {size} queries to {output_path}")
+
+
+def evaluate_rag(
+    rag_system: MultiHopHybridRAG,
+    golden_dataset_path: str,
+    output_path: str = None
+) -> dict:
+    """Evaluate RAG system against golden dataset."""
+    
+    with open(golden_dataset_path) as f:
+        dataset = json.load(f)
+    
+    metrics = EvaluationPipeline(golden_dataset_path)
+    results = metrics.evaluate(rag_system, sample_size=len(dataset))
+    
+    # Log results
+    result_data = {
+        "metrics": vars(results),
+        "dataset_size": len(dataset),
+        "timestamp": str(results.timestamp) if hasattr(results, 'timestamp') else None
+    }
+    
+    if output_path:
+        with open(output_path, "w") as f:
+            json.dump(result_data, f, indent=2)
+    
+    return result_data
+
+
+def main():
+    parser = argparse.ArgumentParser(description="RAG Evaluation Pipeline")
+    parser.add_argument("--generate-dataset", action="store_true", help="Generate golden dataset")
+    parser.add_argument("--dataset-size", type=int, default=100, help="Dataset size")
+    parser.add_argument("--dataset-path", default="data/golden_dataset.json", help="Dataset path")
+    parser.add_argument("--output-path", default="data/evaluation_results.json", help="Results output path")
+    
+    args = parser.parse_args()
+    
+    if args.generate_dataset:
+        generate_golden_dataset(args.dataset_path, args.dataset_size)
+        return
+    
+    # Run evaluation
+    logger.info("Loading RAG system for evaluation...")
+    rag = create_rag_system()  # Import from main.py
+    
+    results = evaluate_rag(rag, args.dataset_path, args.output_path)
+    logger.info(f"Evaluation results: {json.dumps(results, indent=2)}")
+
+
+if __name__ == "__main__":
+    main()

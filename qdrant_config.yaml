@@ -1,0 +1,35 @@
+# Qdrant configuration for hybrid RAG
+storage:
+  # Use memory-mapped files for faster access
+  storage_path: /qdrant/storage
+  
+  # Enable blob storage for large vectors
+  blob_storage_path: /qdrant/blob_storage
+  
+  # Configure performance
+  performance:
+    max_thread_count: 8
+    search_memory_limit: 2000000000  # 2GB
+    index_memory_limit: 1000000000   # 1GB
+
+vectors:
+  # Default vector configuration
+  size: 3072
+  distance: Cosine
+
+# Enable sparse vectors for BM25-like retrieval
+sparse_only: false
+
+# Qdrant's own configuration
+grpc:
+  max_message_size: 64*1024*1024  # 64MB
+  
+rest:
+  api_key: ""
+  enable_cors: true
+  allowed_origins:
+    - "*"
+
+# Logging
+log_level: INFO
+disableainer_logs: true
