@@ -33,6 +33,12 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+# Running `python scripts/<name>.py` puts scripts/ (not the project root) on
+# sys.path, so make the project's `src`, `configs`, and `scripts` packages
+# importable regardless of how the script is invoked.
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
 DEFAULT_CORPUS_DIR = PROJECT_ROOT / "data" / "corpus"
 
 logger = logging.getLogger("ingest_corpus")

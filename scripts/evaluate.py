@@ -7,7 +7,14 @@ Generates golden dataset and tracks metrics across changes.
 import argparse
 import json
 import logging
+import sys
 from pathlib import Path
+
+# Running `python scripts/<name>.py` puts scripts/ (not the project root) on
+# sys.path, so make `src`, `configs`, and `scripts` importable.
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.pipeline.rag_pipeline import EvaluationPipeline, MultiHopHybridRAG
 from scripts.main import create_rag_system
