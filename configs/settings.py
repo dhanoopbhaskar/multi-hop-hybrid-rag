@@ -32,9 +32,16 @@ class Settings(BaseSettings):
     LLM_TEMPERATURE: float = 0.1
     LLM_MAX_TOKENS: int = 4000
     
-    # Embedding model (uses OpenAI-compatible API by default)
+    # Embedding model. Provider options:
+    #   openai -> hosted OpenAI-compatible /embeddings API
+    #   ollama -> local Ollama server (OpenAI-compatible endpoint)
+    #   local  -> sentence-transformers model
+    EMBEDDING_PROVIDER: Literal["openai", "ollama", "local"] = "openai"
     EMBEDDING_MODEL: str = "text-embedding-3-large"
     EMBEDDING_DIM: int = 3072
+    EMBEDDING_BASE_URL: Optional[str] = None
+    EMBEDDING_API_KEY: Optional[str] = None
+    EMBEDDING_BATCH_SIZE: int = 64
     
     # Vector Store Settings
     QDRANT_HOST: str = "localhost"

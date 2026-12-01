@@ -188,14 +188,19 @@ def create_rag_system() -> MultiHopHybridRAG:
     # Initialize embedding model
     embedding_model = EmbeddingModel(
         model_name=settings.EMBEDDING_MODEL,
-        api_key=os.getenv("OPENAI_API_KEY")
+        api_key=settings.EMBEDDING_API_KEY or os.getenv("OPENAI_API_KEY"),
+        provider=settings.EMBEDDING_PROVIDER,
+        base_url=settings.EMBEDDING_BASE_URL,
+        dimension=settings.EMBEDDING_DIM,
+        batch_size=settings.EMBEDDING_BATCH_SIZE,
     )
     
     # Initialize vector store
     vector_store = HybridVectorStore(
         host=settings.QDRANT_HOST,
         port=settings.QDRANT_PORT,
-        collection_name=settings.QDRANT_COLLECTION
+        collection_name=settings.QDRANT_COLLECTION,
+        vector_size=embedding_model.dimension,
     )
     
     # Return RAG system
@@ -261,6 +266,15 @@ Examples:
         print(f"LLM Model: {os.getenv('LLM_MODEL', 'gpt-4o-mini')}")
         print(f"Temperature: {os.getenv('TEMPERATURE', '0.1')}")
         print(f"Max Tokens: {os.getenv('MAX_TOKENS', '4000')}")
+        print(
+            "Embedding Provider: "
+            f"{os.getenv('EMBEDDING_PROVIDER', 'openai')}"
+        )
+        print(
+            "Embedding Model: "
+            f"{os.getenv('EMBEDDING_MODEL', 'text-embedding-3-large')}"
+        )
+        print(f"Embedding Dim: {os.getenv('EMBEDDING_DIM', '3072')}")
         print("\nSupported providers: openai, deepseek, anthropic, google, ollama")
         return
     

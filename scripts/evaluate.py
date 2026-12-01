@@ -58,21 +58,29 @@ def generate_golden_dataset(
 def evaluate_rag(
     rag_system: MultiHopHybridRAG,
     golden_dataset_path: str,
-    output_path: str = None
+    output_path: str = None,
+    backend: str = "ragas",
 ) -> dict:
     """Evaluate RAG system against golden dataset."""
     
     with open(golden_dataset_path) as f:
         dataset = json.load(f)
+    if isinstance(dataset, dict):
+        for key in ("samples", "data", "examples", "questions"):
+            if isinstance(dataset.get(key), list):
+                dataset = dataset[key]
+                break
+    dataset_size = len(dataset) if isinstance(dataset, list) else 0
     
-    metrics = EvaluationPipeline(golden_dataset_path)
-    results = metrics.evaluate(rag_system, sample_size=len(dataset))
+    pipeline = EvaluationPipeline(golden_dataset_path, backend=backend)
+    results = pipeline.evaluate(rag_system, sample_size=dataset_size or 100)
     
     # Log results
     result_data = {
         "metrics": vars(results),
-        "dataset_size": len(dataset),
-        "timestamp": str(results.timestamp) if hasattr(results, 'timestamp') else None
+        "dataset_size": dataset_size,
+        "backend": backend,
+        "timestamp": pipeline.metrics_history[-1]["timestamp"],
     }
     
     if output_path:
@@ -88,6 +96,12 @@ def main():
     parser.add_argument("--dataset-size", type=int, default=100, help="Dataset size")
     parser.add_argument("--dataset-path", default="data/golden_dataset.json", help="Dataset path")
     parser.add_argument("--output-path", default="data/evaluation_results.json", help="Results output path")
+    parser.add_argument(
+        "--backend",
+        choices=["ragas", "deepeval"],
+        default="ragas",
+        help="Evaluation framework to use",
+    )
     
     args = parser.parse_args()
     
@@ -99,7 +113,12 @@ def main():
     logger.info("Loading RAG system for evaluation...")
     rag = create_rag_system()  # Import from main.py
     
-    results = evaluate_rag(rag, args.dataset_path, args.output_path)
+    results = evaluate_rag(
+        rag,
+        args.dataset_path,
+        args.output_path,
+        backend=args.backend,
+    )
     logger.info(f"Evaluation results: {json.dumps(results, indent=2)}")
 
 

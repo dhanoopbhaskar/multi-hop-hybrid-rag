@@ -94,6 +94,25 @@ class KnowledgeGraphExtractor:
         self.neo4j_user = neo4j_user
         self.neo4j_password = neo4j_password
         self.graph_schema = self._get_schema()
+        self._neo4j_driver = None
+
+    @property
+    def neo4j_driver(self):
+        """Lazily create a reusable Neo4j driver for graph traversal."""
+        if self._neo4j_driver is None:
+            from neo4j import GraphDatabase
+
+            self._neo4j_driver = GraphDatabase.driver(
+                self.neo4j_uri,
+                auth=(self.neo4j_user, self.neo4j_password),
+            )
+        return self._neo4j_driver
+
+    def close(self) -> None:
+        """Close the Neo4j driver, if one was opened."""
+        if self._neo4j_driver is not None:
+            self._neo4j_driver.close()
+            self._neo4j_driver = None
     
     def _get_schema(self) -> str:
         """Return Cypher schema for the knowledge graph."""
@@ -178,12 +197,7 @@ class KnowledgeGraphExtractor:
         temporal_data: List[TemporalLink]
     ) -> None:
         """Load extracted data into Neo4j."""
-        from neo4j import GraphDatabase
-        
-        driver = GraphDatabase.driver(
-            self.neo4j_uri,
-            auth=(self.neo4j_user, self.neo4j_password)
-        )
+        driver = self.neo4j_driver
         
         with driver.session() as session:
             # Create constraints
@@ -221,5 +235,4 @@ class KnowledgeGraphExtractor:
                     "source_text": rel.source_text
                 })
         
-        driver.close()
         logger.info(f"Loaded {len(entities)} entities, {len(relationships)} relationships to Neo4j")

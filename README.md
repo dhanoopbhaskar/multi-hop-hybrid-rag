@@ -80,6 +80,34 @@ LLM_PROVIDER=ollama
 LLM_MODEL=llama3
 ```
 
+#### Embedding Backend
+
+Embeddings are configured independently from the chat LLM. Use Ollama or a
+local sentence-transformers model to avoid OpenAI embedding credits:
+
+```bash
+# Ollama (recommended here; no OpenAI credits needed)
+ollama pull nomic-embed-text
+EMBEDDING_PROVIDER=ollama
+EMBEDDING_MODEL=nomic-embed-text
+EMBEDDING_DIM=768
+OLLAMA_API_BASE=http://localhost:11434
+
+# or a local sentence-transformers model
+# EMBEDDING_PROVIDER=local
+# EMBEDDING_MODEL=BAAI/bge-small-en-v1.5
+# EMBEDDING_DIM=384
+
+# or OpenAI (requires credits)
+# EMBEDDING_PROVIDER=openai
+# EMBEDDING_MODEL=text-embedding-3-large
+# EMBEDDING_DIM=3072
+```
+
+The Qdrant collection is created (or migrated) with named `dense` and `sparse`
+vectors matching the configured dimension. If an older unnamed collection
+exists it is recreated automatically by default; ingest again afterwards.
+
 #### Infrastructure Settings:
 ```bash
 NEO4J_PASSWORD=your_neo4j_password
@@ -228,19 +256,28 @@ docker compose exec redis redis-cli keys 'subq:*'
 ## Evaluation
 
 ```bash
-# Generate golden dataset
+# Generate a golden dataset template
 python scripts/evaluate.py --generate-dataset --dataset-size 100
 
-# Run evaluation
-python scripts/evaluate.py
+# Run real Ragas evaluation (default)
+python scripts/evaluate.py --dataset-path data/golden_dataset.json
+
+# Or use DeepEval
+python scripts/evaluate.py --dataset-path data/golden_dataset.json --backend deepeval
 ```
 
-Tracks metrics:
+`EvaluationPipeline.evaluate()` loads the dataset, runs every sampled query
+through the live RAG system, and scores the actual answers/contexts with Ragas
+or DeepEval. Tracks:
+
 - Context Precision
 - Context Recall
 - Faithfulness
 - Answer Relevance
-- Hallucination Rate
+- Hallucination Rate (`1 - faithfulness`)
+
+Evaluation uses the same LLM and embedding backend as the RAG system, so it
+needs a functioning provider (no hardcoded metric values).
 
 ## Services
 
@@ -253,8 +290,8 @@ The system runs on Docker Compose with the following infrastructure services:
 **Purpose:** Hybrid vector storage combining dense embeddings with sparse BM25 vectors for optimal retrieval accuracy.
 
 **Key Features:**
-- **Hybrid Search:** Combines dense (semantic) and sparse (BM25/SPLADE) vectors with configurable alpha weighting
-- **Vector Size:** 3072 dimensions (optimized for OpenAI text-embedding-3-large)
+- **Hybrid Search:** Named dense (semantic) and sparse (lexical/BM25-style) vectors fused with Qdrant `query_points` + RRF prefetch (or weighted RRF when `alpha != 0.5`)
+- **Vector Size:** Configurable via `EMBEDDING_DIM` (3072 for OpenAI `text-embedding-3-large`, 768 for `nomic-embed-text`)
 - **Distance Metric:** Cosine similarity
 - **Configuration:** See `qdrant_config.yaml` for performance tuning
 

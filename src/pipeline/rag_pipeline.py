@@ -14,8 +14,10 @@ Orchestrates:
 from typing import List, Dict, Any, Optional, Tuple
 from dataclasses import dataclass, field
 from datetime import datetime
+import asyncio
 import logging
 import json
+import math
 import uuid
 
 from ..data_ingestion.parser import DocumentParser, SemanticChunker, ParsedChunk
@@ -133,23 +135,35 @@ class MultiHopHybridRAG:
             child_chunks = self.chunker.chunk_section(chunk)
             all_chunks.extend(child_chunks)
         
-        # Index chunks in vector store
+        # Index chunks in vector store. Embed in one batch (the embedding
+        # backend handles provider-level batching) and use deterministic IDs so
+        # re-ingestion updates points instead of duplicating them.
+        from ..embeddings.vector_store import VectorPoint
+
         points = []
-        for i, chunk in enumerate(all_chunks):
-            # Get embeddings
-            dense_vector = self.embedding_model.embed_documents([chunk.text])[0]
-            sparse_vector = self.embedding_model.create_sparse_vector(chunk.text)
-            
-            from ..embeddings.vector_store import VectorPoint
-            point = VectorPoint(
-                id=i,
-                dense_vector=dense_vector,
-                sparse_indices=list(sparse_vector.keys()),
-                sparse_values=list(sparse_vector.values()),
-                payload=chunk.to_dict()
+        if all_chunks:
+            dense_vectors = self.embedding_model.embed_documents(
+                [chunk.text for chunk in all_chunks]
             )
-            points.append(point)
-        
+            if len(dense_vectors) != len(all_chunks):
+                raise RuntimeError(
+                    "Embedding backend returned "
+                    f"{len(dense_vectors)} vectors for {len(all_chunks)} chunks"
+                )
+
+            for chunk, dense_vector in zip(all_chunks, dense_vectors):
+                sparse_vector = self.embedding_model.create_sparse_vector(
+                    chunk.text
+                )
+                point = VectorPoint(
+                    id=str(uuid.uuid5(uuid.NAMESPACE_URL, chunk.chunk_id)),
+                    dense_vector=dense_vector,
+                    sparse_indices=list(sparse_vector.keys()),
+                    sparse_values=list(sparse_vector.values()),
+                    payload=chunk.to_dict(),
+                )
+                points.append(point)
+
         self.vector_store.upsert_points(points)
         
         # Extract and load knowledge graph
@@ -216,27 +230,32 @@ class MultiHopHybridRAG:
             all_sources.extend(results)
         
         # Step 3: Rerank and self-correct
+        top_sources: List[Dict[str, Any]] = []
         if all_sources:
             # Rerank based on relevance
             reranked = self.crags.rerank(query, all_sources)
-            
+
             # Check if we need corrective action
-            should_proceed, top_results, rewritten_query = self.crags.should_proceed(
+            should_proceed, _, rewritten_query = self.crags.should_proceed(
                 query, reranked
             )
-            
+
             if not should_proceed and rewritten_query:
                 logger.info(f"Rewrite triggered: {rewritten_query}")
                 # Execute rewritten query
                 rw_decomposed = self.query_router.classify_query(rewritten_query)
+                extra_sources = []
                 for sq in rw_decomposed.sub_queries:
                     results = self._execute_sub_query_with_cache(sq)
                     sub_query_results[f"rewrite_{sq.id}"] = results
-                    top_results.extend(self.crags.rerank(query, results))
-        
-        # Get top candidates for context
-        top_sources = all_sources[:10] if all_sources else []
-        
+                    extra_sources.extend(results)
+
+                if extra_sources:
+                    all_sources.extend(extra_sources)
+                    reranked = self.crags.rerank(query, all_sources)
+
+            top_sources = self._reranked_to_sources(reranked[:10], all_sources)
+
         # Step 4: Generate answer with citations
         answer = self._generate_answer(
             query=query,
@@ -278,6 +297,32 @@ class MultiHopHybridRAG:
         
         return response
     
+    @staticmethod
+    def _reranked_to_sources(
+        reranked: List[RerankedResult],
+        sources: List[Dict[str, Any]],
+    ) -> List[Dict[str, Any]]:
+        """Convert reranked results back to source dicts for generation/eval."""
+        by_id = {
+            str(source.get("id")): source
+            for source in sources
+            if source.get("id") is not None
+        }
+
+        converted: List[Dict[str, Any]] = []
+        for result in reranked:
+            base = dict(by_id.get(str(result.id), {}))
+            base.update(
+                {
+                    "id": result.id,
+                    "text": result.text or base.get("text", ""),
+                    "score": result.score,
+                    "metadata": result.metadata or base.get("metadata", {}),
+                }
+            )
+            converted.append(base)
+        return converted
+
     def _execute_sub_query_with_cache(
         self, 
         sub_query: SubQuery
@@ -413,39 +458,490 @@ class EvaluationMetrics:
 class EvaluationPipeline:
     """
     CI/CD evaluation pipeline for RAG systems.
-    Tracks key metrics across architectural changes.
+
+    Runs the RAG system over a golden dataset and scores the resulting answers
+    with Ragas (default) or DeepEval. No metrics are hardcoded: every score is
+    derived from the dataset, retrieved contexts and generated answer.
     """
-    
-    def __init__(self, gold_dataset_path: str):
+
+    def __init__(
+        self,
+        gold_dataset_path: str,
+        *,
+        backend: str = "ragas",
+        llm=None,
+        embeddings=None,
+        raise_exceptions: bool = False,
+        show_progress: bool = False,
+    ):
         self.gold_dataset_path = gold_dataset_path
-        self.metrics_history = []
-    
+        self.backend = backend.lower()
+        if self.backend not in {"ragas", "deepeval"}:
+            raise ValueError(
+                "Evaluation backend must be 'ragas' or 'deepeval', "
+                f"got {backend!r}"
+            )
+        self.llm = llm
+        self.embeddings = embeddings
+        self.raise_exceptions = raise_exceptions
+        self.show_progress = show_progress
+        self.metrics_history: List[Dict[str, Any]] = []
+
     def evaluate(
         self,
         rag_system: MultiHopHybridRAG,
-        sample_size: int = 100
+        sample_size: int = 100,
     ) -> EvaluationMetrics:
-        """Evaluate RAG system against golden dataset."""
-        from datasets import Dataset
-        
-        # Load golden dataset
-        # In production: use Ragas or DeepEval
-        # For now, placeholder
-        metrics = EvaluationMetrics(
-            context_precision=0.85,
-            context_recall=0.78,
-            faithfulness=0.92,
-            answer_relevance=0.88,
-            hallucination_rate=0.03
+        """Run the RAG system on the golden dataset and compute real metrics."""
+        samples = self._load_samples(sample_size)
+        if not samples:
+            raise ValueError(
+                f"No evaluable samples found in {self.gold_dataset_path!r}"
+            )
+
+        rows: List[Dict[str, Any]] = []
+        for sample in samples:
+            response = rag_system.query(sample["query"])
+            contexts = [
+                source.get("text", "")
+                for source in (response.sources or [])
+                if source.get("text")
+            ]
+            rows.append(
+                {
+                    "query": sample["query"],
+                    "reference": sample["reference"],
+                    "contexts": contexts,
+                    "answer": response.answer,
+                    "metadata": sample["metadata"],
+                }
+            )
+
+        scores = self._compute_scores(rows, rag_system)
+        faithfulness = self._as_float(scores.get("faithfulness"))
+        hallucination_rate = (
+            max(0.0, min(1.0, 1.0 - faithfulness))
+            if not math.isnan(faithfulness)
+            else math.nan
         )
-        
-        self.metrics_history.append({
-            "timestamp": datetime.now().isoformat(),
-            "metrics": vars(metrics)
-        })
-        
+
+        metrics = EvaluationMetrics(
+            context_precision=self._as_float(
+                scores.get("context_precision")
+            ),
+            context_recall=self._as_float(scores.get("context_recall")),
+            faithfulness=faithfulness,
+            answer_relevance=self._as_float(
+                scores.get("answer_relevance", scores.get("answer_relevancy"))
+            ),
+            hallucination_rate=hallucination_rate,
+        )
+
+        self.metrics_history.append(
+            {
+                "timestamp": datetime.now().isoformat(),
+                "dataset": self.gold_dataset_path,
+                "backend": self.backend,
+                "num_samples": len(rows),
+                "metrics": vars(metrics),
+                "samples": [
+                    {
+                        "query": row["query"],
+                        "answer": row["answer"],
+                        "num_contexts": len(row["contexts"]),
+                    }
+                    for row in rows
+                ],
+            }
+        )
+
         return metrics
-    
+
+    # ------------------------------------------------------------------
+    # Dataset loading
+    # ------------------------------------------------------------------
+    def _load_samples(self, sample_size: int) -> List[Dict[str, Any]]:
+        from pathlib import Path
+
+        path = Path(self.gold_dataset_path)
+        with path.open() as handle:
+            payload = json.load(handle)
+
+        if isinstance(payload, dict):
+            for key in ("samples", "data", "examples", "questions"):
+                if isinstance(payload.get(key), list):
+                    payload = payload[key]
+                    break
+        if not isinstance(payload, list):
+            raise ValueError(
+                "Golden dataset must be a JSON list (or an object containing "
+                "a 'samples'/'data' list)."
+            )
+
+        if sample_size is not None and sample_size > 0:
+            payload = payload[:sample_size]
+
+        samples: List[Dict[str, Any]] = []
+        for index, item in enumerate(payload):
+            if not isinstance(item, dict):
+                logger.warning("Skipping dataset row %s: not an object", index)
+                continue
+
+            query = (
+                item.get("query")
+                or item.get("question")
+                or item.get("user_input")
+                or item.get("input")
+            )
+            reference = (
+                item.get("ground_truth")
+                or item.get("reference")
+                or item.get("answer")
+                or item.get("expected_output")
+            )
+            if not query or reference is None:
+                logger.warning(
+                    "Skipping dataset row %s: missing query or ground truth",
+                    index,
+                )
+                continue
+
+            reference_contexts = (
+                item.get("reference_contexts")
+                or item.get("contexts")
+                or item.get("ground_truth_contexts")
+                or []
+            )
+            if isinstance(reference_contexts, str):
+                reference_contexts = [reference_contexts]
+
+            samples.append(
+                {
+                    "query": str(query),
+                    "reference": str(reference),
+                    "reference_contexts": list(reference_contexts),
+                    "metadata": item.get("metadata", {}),
+                }
+            )
+
+        return samples
+
+    # ------------------------------------------------------------------
+    # Backend dispatch
+    # ------------------------------------------------------------------
+    def _compute_scores(
+        self,
+        rows: List[Dict[str, Any]],
+        rag_system: MultiHopHybridRAG,
+    ) -> Dict[str, float]:
+        if self.backend == "ragas":
+            return self._evaluate_with_ragas(rows, rag_system)
+        return self._evaluate_with_deepeval(rows, rag_system)
+
+    def _evaluate_with_ragas(
+        self,
+        rows: List[Dict[str, Any]],
+        rag_system: MultiHopHybridRAG,
+    ) -> Dict[str, float]:
+        try:
+            import warnings
+
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", DeprecationWarning)
+                from ragas import EvaluationDataset, SingleTurnSample, evaluate
+                from ragas.metrics import (
+                    answer_relevancy,
+                    context_precision,
+                    context_recall,
+                    faithfulness,
+                )
+        except ImportError as exc:
+            raise RuntimeError(
+                "Ragas evaluation requested but ragas is not installed. "
+                "Install it with `pip install ragas` or use "
+                "EvaluationPipeline(..., backend='deepeval')."
+            ) from exc
+
+        samples = [
+            SingleTurnSample(
+                user_input=row["query"],
+                retrieved_contexts=row["contexts"],
+                response=row["answer"],
+                reference=row["reference"],
+            )
+            for row in rows
+        ]
+        dataset = EvaluationDataset(samples=samples)
+
+        metrics = [faithfulness, answer_relevancy]
+        # Reference-based metrics need a ground-truth answer.
+        if all(row["reference"] for row in rows):
+            metrics.extend([context_precision, context_recall])
+
+        result = evaluate(
+            dataset,
+            metrics=metrics,
+            llm=self.llm or self._build_ragas_llm(rag_system),
+            embeddings=self.embeddings
+            or self._build_ragas_embeddings(rag_system),
+            raise_exceptions=self.raise_exceptions,
+            show_progress=self.show_progress,
+        )
+
+        return self._scores_from_ragas_result(result)
+
+    def _evaluate_with_deepeval(
+        self,
+        rows: List[Dict[str, Any]],
+        rag_system: MultiHopHybridRAG,
+    ) -> Dict[str, float]:
+        try:
+            from deepeval.metrics import (
+                AnswerRelevancyMetric,
+                ContextualPrecisionMetric,
+                ContextualRecallMetric,
+                FaithfulnessMetric,
+            )
+            from deepeval.models import DeepEvalBaseLLM
+            from deepeval.test_case import LLMTestCase
+        except ImportError as exc:
+            raise RuntimeError(
+                "DeepEval evaluation requested but deepeval is not installed. "
+                "Install it with `pip install deepeval` or use backend='ragas'."
+            ) from exc
+
+        llm_client = getattr(rag_system, "llm_client", None)
+        if llm_client is None:
+            raise ValueError("RAG system has no llm_client to evaluate with")
+
+        class _DeepEvalLLM(DeepEvalBaseLLM):
+            def __init__(self):
+                self._client = llm_client
+                super().__init__(
+                    model=getattr(llm_client, "model", "rag-eval-llm")
+                )
+
+            def load_model(self, *args, **kwargs):
+                return self._client
+
+            def generate(self, prompt, schema=None, **kwargs):
+                text = self._client.generate(str(prompt))
+                if schema is not None:
+                    return schema.model_validate_json(
+                        EvaluationPipeline._extract_json_text(text)
+                    )
+                return text
+
+            async def a_generate(self, prompt, schema=None, **kwargs):
+                return await asyncio.to_thread(
+                    self.generate, prompt, schema
+                )
+
+            def get_model_name(self, *args, **kwargs):
+                return getattr(
+                    self._client, "model", "rag-eval-llm"
+                )
+
+        model = _DeepEvalLLM()
+        metric_instances = {
+            "faithfulness": FaithfulnessMetric(
+                model=model, include_reason=False
+            ),
+            "answer_relevance": AnswerRelevancyMetric(
+                model=model, include_reason=False
+            ),
+            "context_precision": ContextualPrecisionMetric(
+                model=model, include_reason=False
+            ),
+            "context_recall": ContextualRecallMetric(
+                model=model, include_reason=False
+            ),
+        }
+
+        totals: Dict[str, List[float]] = {name: [] for name in metric_instances}
+        for row in rows:
+            test_case = LLMTestCase(
+                input=row["query"],
+                actual_output=row["answer"],
+                expected_output=row["reference"],
+                context=row["contexts"],
+                retrieval_context=row["contexts"],
+            )
+            for name, metric in metric_instances.items():
+                try:
+                    metric.measure(test_case)
+                    if metric.score is not None:
+                        totals[name].append(float(metric.score))
+                except Exception:
+                    if self.raise_exceptions:
+                        raise
+                    logger.warning(
+                        "DeepEval metric %s failed for query %r",
+                        name,
+                        row["query"],
+                        exc_info=True,
+                    )
+
+        return {
+            name: (
+                sum(values) / len(values)
+                if values
+                else math.nan
+            )
+            for name, values in totals.items()
+        }
+
+    # ------------------------------------------------------------------
+    # Adapters
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _build_ragas_llm(rag_system: MultiHopHybridRAG):
+        llm_client = getattr(rag_system, "llm_client", None)
+        if llm_client is None:
+            raise ValueError("RAG system has no llm_client to evaluate with")
+
+        try:
+            from langchain_core.outputs import Generation, LLMResult
+            from ragas.llms import BaseRagasLLM
+        except ImportError as exc:  # pragma: no cover - dependency issue
+            raise RuntimeError(
+                "Ragas requires langchain-core for its LLM wrapper"
+            ) from exc
+
+        class _RagasLLM(BaseRagasLLM):
+            def generate_text(
+                self,
+                prompt,
+                n: int = 1,
+                temperature: float = 0.01,
+                stop=None,
+                callbacks=None,
+            ):
+                prompt_text = (
+                    prompt.to_string()
+                    if hasattr(prompt, "to_string")
+                    else str(prompt)
+                )
+                text = llm_client.generate(
+                    prompt_text,
+                    temperature=temperature,
+                )
+                return LLMResult(
+                    generations=[
+                        [Generation(text=text) for _ in range(max(1, n))]
+                    ]
+                )
+
+            async def agenerate_text(
+                self,
+                prompt,
+                n: int = 1,
+                temperature: float = 0.01,
+                stop=None,
+                callbacks=None,
+            ):
+                return await asyncio.to_thread(
+                    self.generate_text,
+                    prompt,
+                    n,
+                    temperature,
+                    stop,
+                    callbacks,
+                )
+
+            def is_finished(self, response) -> bool:
+                return True
+
+        return _RagasLLM()
+
+    @staticmethod
+    def _build_ragas_embeddings(rag_system: MultiHopHybridRAG):
+        embedding_model = getattr(rag_system, "embedding_model", None)
+        if embedding_model is None:
+            raise ValueError(
+                "RAG system has no embedding_model for Ragas answer relevancy"
+            )
+
+        try:
+            from ragas.embeddings import BaseRagasEmbedding
+        except ImportError as exc:  # pragma: no cover - dependency issue
+            raise RuntimeError("Ragas is not installed") from exc
+
+        class _RagasEmbeddings(BaseRagasEmbedding):
+            def embed_text(self, text: str, **kwargs) -> List[float]:
+                return embedding_model.embed_query(text)
+
+            async def aembed_text(
+                self, text: str, **kwargs
+            ) -> List[float]:
+                return await asyncio.to_thread(
+                    embedding_model.embed_query, text
+                )
+
+        return _RagasEmbeddings()
+
+    # ------------------------------------------------------------------
+    # Result normalisation
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _scores_from_ragas_result(result) -> Dict[str, float]:
+        frame = result.to_pandas()
+        aliases = {
+            "answer_relevance": ("answer_relevance", "answer_relevancy"),
+            "answer_relevancy": ("answer_relevancy", "answer_relevance"),
+        }
+
+        scores: Dict[str, float] = {}
+        for name in (
+            "context_precision",
+            "context_recall",
+            "faithfulness",
+            "answer_relevance",
+            "answer_relevancy",
+        ):
+            columns = aliases.get(name, (name,))
+            column = next(
+                (candidate for candidate in columns if candidate in frame),
+                None,
+            )
+            if column is None:
+                continue
+            mean = frame[column].dropna().mean()
+            if not math.isnan(float(mean)):
+                scores[name] = float(mean)
+        return scores
+
+    @staticmethod
+    def _as_float(value: Optional[float]) -> float:
+        if value is None:
+            return math.nan
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return math.nan
+
+    @staticmethod
+    def _extract_json_text(text: str) -> str:
+        """Extract a JSON object from an LLM response, tolerating fences."""
+        cleaned = (text or "").strip()
+        if cleaned.startswith("```"):
+            cleaned = cleaned.strip("`")
+            if cleaned.lower().startswith("json"):
+                cleaned = cleaned[4:]
+            cleaned = cleaned.strip()
+
+        try:
+            json.loads(cleaned)
+            return cleaned
+        except json.JSONDecodeError:
+            start = cleaned.find("{")
+            end = cleaned.rfind("}")
+            if start != -1 and end > start:
+                candidate = cleaned[start : end + 1]
+                json.loads(candidate)
+                return candidate
+            raise
+
     def compare_variants(
         self,
         rag_a: MultiHopHybridRAG,

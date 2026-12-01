@@ -79,6 +79,16 @@ def create_env_file():
 OPENAI_API_KEY=your_api_key_here
 LLM_MODEL=gpt-4o-mini
 
+# Embeddings (OpenAI by default; switch to Ollama/local to avoid credits)
+EMBEDDING_PROVIDER=openai
+EMBEDDING_MODEL=text-embedding-3-large
+EMBEDDING_DIM=3072
+# For local Ollama embeddings:
+# EMBEDDING_PROVIDER=ollama
+# EMBEDDING_MODEL=nomic-embed-text
+# EMBEDDING_DIM=768
+# OLLAMA_API_BASE=http://localhost:11434
+
 # Optional: Other providers
 # ANTHROPIC_API_KEY=your_key
 # COHERE_API_KEY=your_key
