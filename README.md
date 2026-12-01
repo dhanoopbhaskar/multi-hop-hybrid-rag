@@ -314,7 +314,7 @@ REDIS_PORT=6379
 
 ### Observability: Langfuse
 
-**Ports:** 3000 (Web UI), 2000 (API)
+**Ports:** 3000 (Web UI + API)
 
 **Purpose:** LLM prompt/ response tracing, latency monitoring, and usage analytics.
 
@@ -326,7 +326,7 @@ REDIS_PORT=6379
 
 **Access:**
 - Web UI: `http://localhost:3000`
-- API: `http://localhost:2000`
+- API: `http://localhost:3000/api/public`
 
 **Usage:**
 ```python
@@ -335,22 +335,22 @@ from langfuse import Langfuse
 langfuse = Langfuse(
     public_key=os.getenv("LANGFUSE_PUBLIC_KEY"),
     secret_key=os.getenv("LANGFUSE_SECRET_KEY"),
-    base_url="http://localhost:2000"
+    base_url="http://localhost:3000"
 )
 
-# Log query traces
-langfuse.log({
-    "query": user_query,
-    "response": answer,
-    "sources": citations
-})
+# Log query traces (Langfuse SDK v3+/v5)
+langfuse.create_event(
+    name="rag-query",
+    input={"query": user_query},
+    output={"response": answer, "sources": citations},
+)
 ```
 
 **Environment Variables:**
 ```bash
 LANGFUSE_PUBLIC_KEY=your_public_key
 LANGFUSE_SECRET_KEY=your_secret_key
-LANGFUSE_BASE_URL=http://localhost:2000
+LANGFUSE_BASE_URL=http://localhost:3000
 ```
 
 ---

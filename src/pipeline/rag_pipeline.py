@@ -388,11 +388,16 @@ class MultiHopHybridRAG:
     def _log_query(self, query: str, response: RAGResponse) -> None:
         """Log query for observability."""
         if self.langfuse:
-            self.langfuse.log({
-                "query": query,
-                "response": response.model_dump() if hasattr(response, 'model_dump') else str(response),
-                "timestamp": datetime.now().isoformat()
-            })
+            try:
+                self.langfuse.create_event(
+                    name="rag-query",
+                    input={"query": query},
+                    output=response.model_dump() if hasattr(response, "model_dump") else str(response),
+                    metadata={"timestamp": datetime.now().isoformat()},
+                )
+            except Exception:
+                # Observability must never break query handling.
+                logger.warning("Failed to log query to Langfuse", exc_info=True)
 
 
 # Additional utility classes

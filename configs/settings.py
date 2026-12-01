@@ -59,7 +59,7 @@ class Settings(BaseSettings):
     # Observability
     LANGFUSE_PUBLIC_KEY: Optional[str] = None
     LANGFUSE_SECRET_KEY: Optional[str] = None
-    LANGFUSE_BASE_URL: str = "http://localhost:2000"
+    LANGFUSE_BASE_URL: str = "http://localhost:3000"
     PHOENIX_API_KEY: Optional[str] = None
 
 

@@ -97,7 +97,7 @@ REDIS_PORT=6379
 # Langfuse (optional)
 LANGFUSE_PUBLIC_KEY=your_public_key
 LANGFUSE_SECRET_KEY=your_secret_key
-LANGFUSE_BASE_URL=http://localhost:2000
+LANGFUSE_BASE_URL=http://localhost:3000
 
 # Arize Phoenix (optional)
 PHOENIX_API_KEY=your_api_key
