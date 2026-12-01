@@ -75,8 +75,8 @@ coverage.xml
 .DS_Store
 Thumbs.db
 
-# Environment files (keep template)
-.env.example
+# Environment files
+.env
 
 # Docker
 docker-compose.override.yml

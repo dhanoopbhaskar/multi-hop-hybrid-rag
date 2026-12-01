@@ -182,7 +182,7 @@ def create_rag_system() -> MultiHopHybridRAG:
     # Initialize embedding model
     embedding_model = EmbeddingModel(
         model_name=settings.EMBEDDING_MODEL,
-        api_key=settings.LLM_API_KEY
+        api_key=os.getenv("OPENAI_API_KEY")
     )
     
     # Initialize vector store

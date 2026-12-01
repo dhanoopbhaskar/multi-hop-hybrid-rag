@@ -3,7 +3,7 @@ version: '3.8'
 services:
   # Vector Database - Qdrant
   qdrant:
-    image: qdrant/qdrant:v1.4.0
+    image: qdrant/qdrant:v1.20.2
     container_name: qdrant
     ports:
       - "6333:6333"
@@ -21,7 +21,7 @@ services:
 
   # Knowledge Graph Database - Neo4j
   neo4j:
-    image: neo4j:5.15-enterprise
+    image: neo4j:5.15-community
     container_name: neo4j
     ports:
       - "7474:7474"  # Bolt browser
@@ -31,11 +31,12 @@ services:
       - ./data/neo4j/logs:/logs
       - ./data/neo4j/plugins:/plugins
     environment:
-      - NEO4J_AUTH=neo4j/neo4j_password
+      - NEO4J_AUTH=neo4j/${NEO4J_PASSWORD:-neo4j_password}
       - NEO4J_apoc_export_file_enabled=true
       - NEO4J_apoc_import_file_enabled=true
       - NEO4J_apoc_import_file_use__neo4j__config=true
       - NEO4J_dbms_security_procedure_unrestricted=apoc.import.*
+      - NEO4J_dbms_security_procedures_unrestricted=apoc.*
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:7474"]
       interval: 10s
@@ -96,7 +97,7 @@ services:
 
   # ClickHouse for Langfuse analytics
   clickhouse:
-    image: clickhouse/clickhouse-server:23.3
+    image: clickhouse/clickhouse-server:24.3
     container_name: clickhouse
     ports:
       - "8123:8123"  # HTTP interface
@@ -112,19 +113,16 @@ services:
 
   # Arize Phoenix for RAG evaluation
   phoenix:
-    image: arizeai/phoenix:latest
+    image: arizephoenix/phoenix:latest
     container_name: phoenix
     ports:
-      - "6066:6066"
-      - "4080:4080"
+      - "6006:6006"  # Phoenix dashboard
+      - "4317:4317"  # gRPC (otel protocol)
     environment:
       - PHOENIX_DATABASE_CONNECTION_STRING=sqlite:///data/phoenix/storage.db
       - PHOENIX_API_KEY=${PHOENIX_API_KEY}
     volumes:
       - ./data/phoenix:/data
-    depends_on:
-      - ollama
-    command: ["phoenix", "server", "--host", "0.0.0.0", "--port", "6066"]
 
   # Ollama for local LLMs
   ollama:
@@ -141,17 +139,9 @@ services:
       timeout: 10s
       retries: 3
 
-  # Qdrant REST API proxy (optional)
-  qdrant-rest:
-    image: qdrant/qdrant-rest:latest
-    container_name: qdrant-rest
-    ports:
-      - "6335:6335"
-    depends_on:
-      - qdrant
-    environment:
-      - QDRANT_HOST=qdrant
-      - QDRANT_PORT=6333
+  # Note: qdrant-rest service removed - Qdrant's main container already provides REST API on port 6333
+  # If you need a separate REST proxy, use the built-in Qdrant HTTP API or deploy
+  # qdrant/qdrant with a different port mapping
 
 networks:
   default:

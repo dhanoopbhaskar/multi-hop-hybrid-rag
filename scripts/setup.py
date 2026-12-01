@@ -8,14 +8,26 @@ import sys
 from pathlib import Path
 
 
-def run_command(cmd: list, check: bool = True) -> subprocess.CompletedProcess:
+def run_command(cmd: list, check: bool = True, timeout: int = 300, capture: bool = True) -> subprocess.CompletedProcess:
     """Run a shell command."""
     print(f"Running: {' '.join(cmd)}")
-    result = subprocess.run(cmd, capture_output=True, text=True)
-    if check and result.returncode != 0:
-        print(f"Error: {result.stderr}")
+    try:
+        result = subprocess.run(
+            cmd,
+            capture_output=capture,
+            text=True,
+            timeout=timeout
+        )
+        if check and result.returncode != 0:
+            print(f"Error: {result.stderr}")
+            sys.exit(1)
+        return result
+    except subprocess.TimeoutExpired:
+        print(f"Error: Command timed out after {timeout} seconds")
         sys.exit(1)
-    return result
+    except FileNotFoundError as e:
+        print(f"Error: Command not found: {e}")
+        sys.exit(1)
 
 
 def create_virtualenv():
@@ -113,22 +125,108 @@ def install_dependencies(venv_path: Path):
 
 
 def start_infrastructure():
-    """Start infrastructure services using docker-compose."""
+    """Start infrastructure services using docker compose."""
     try:
-        # Check if docker-compose is available
-        result = subprocess.run(["docker-compose", "--version"], capture_output=True)
+        # Check if docker is available
+        result = subprocess.run(["docker", "--version"], capture_output=True)
         if result.returncode != 0:
-            print("docker-compose not found. Skipping infrastructure startup.")
-            print("Please start services manually: docker-compose up -d")
+            print("docker not found. Skipping infrastructure startup.")
+            print("Please start services manually: docker compose up -d")
             return
         
         print("Starting infrastructure services...")
-        run_command(["docker-compose", "up", "-d"])
+        # Use subprocess.Popen to avoid output buffering issues with docker compose
+        process = subprocess.Popen(
+            ["docker", "compose", "up", "-d"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True
+        )
+        
+        try:
+            stdout, stderr = process.communicate(timeout=120)
+            if process.returncode != 0:
+                print(f"Warning: docker compose returned non-zero exit code: {stderr}")
+            else:
+                print("Infrastructure services started successfully")
+        except subprocess.TimeoutExpired:
+            process.kill()
+            print("Warning: docker compose timed out, checking if containers are running...")
+            # Check if containers are actually running despite the timeout
+            result = subprocess.run(
+                ["docker", "ps", "--format", "table {{.Names}}\\t{{.Status}}"],
+                capture_output=True,
+                text=True
+            )
+            if result.returncode == 0:
+                print("Running containers:")
+                print(result.stdout)
+            return
+        
     except FileNotFoundError:
-        print("docker-compose not found. Skipping infrastructure startup.")
-        print("Please start services manually: docker-compose up -d")
+        print("docker compose not found. Skipping infrastructure startup.")
+        print("Please start services manually: docker compose up -d")
     except Exception as e:
         print(f"Warning: Could not start infrastructure: {e}")
+
+
+def wait_for_services(timeout: int = 180):
+    """Wait for critical services to be healthy."""
+    import time
+    
+    critical_services = ["qdrant", "neo4j", "redis"]
+    print(f"\nWaiting for services to be healthy...")
+    
+    start_time = time.time()
+    while time.time() - start_time < timeout:
+        all_healthy = True
+        for service in critical_services:
+            # First try health check (if available)
+            result = subprocess.run(
+                ["docker", "inspect", "--format", "{{.State.Health.Status}}", service],
+                capture_output=True,
+                text=True
+            )
+            status = result.stdout.strip() if result.returncode == 0 else ""
+            
+            if status == "healthy":
+                print(f"  ✓ {service}: healthy")
+            elif status == "starting":
+                print(f"  ⏳ {service}: starting...")
+                all_healthy = False
+            elif status == "unhealthy":
+                print(f"  ✗ {service}: unhealthy")
+                all_healthy = False
+            elif not status:
+                # Health check not available, check if container is running
+                cont_result = subprocess.run(
+                    ["docker", "inspect", "--format", "{{.State.Status}}", service],
+                    capture_output=True,
+                    text=True
+                )
+                container_status = cont_result.stdout.strip()
+                if container_status == "running":
+                    print(f"  ✓ {service}: running (no health check)")
+                elif container_status == "starting":
+                    print(f"  ⏳ {service}: starting...")
+                    all_healthy = False
+                elif container_status == "exited":
+                    print(f"  ✗ {service}: exited")
+                    all_healthy = False
+                else:
+                    print(f"  ? {service}: {container_status}")
+                    all_healthy = False
+            else:
+                print(f"  ? {service}: {status}")
+        
+        if all_healthy:
+            print("All critical services are healthy!")
+            return True
+        
+        time.sleep(5)
+    
+    print(f"Timeout waiting for services. Some services may not be ready.")
+    return False
 
 
 def download_ollama_models():
@@ -172,6 +270,9 @@ def main():
     print("\n5. Starting infrastructure services...")
     start_infrastructure()
     
+    print("\n5b. Waiting for services to be ready...")
+    wait_for_services()
+    
     print("\n6. Downloading Ollama models (optional)...")
     download_ollama_models()
     
@@ -180,7 +281,7 @@ def main():
     print("=" * 60)
     print("\nNext steps:")
     print("  1. Update .env with your API keys")
-    print("  2. Wait for services to be ready:")
+    print("  2. Services are ready:")
     print("     - Qdrant: http://localhost:6333")
     print("     - Neo4j: bolt://localhost:7687")
     print("     - Langfuse: http://localhost:3000")

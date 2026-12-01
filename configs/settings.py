@@ -7,8 +7,8 @@ class Settings(BaseSettings):
     model_config = {"env_file": ".env", "env_file_encoding": "utf-8"}
     
     # LLM Settings - Multi-provider support
-    LLM_PROVIDER: Literal["openai", "deepseek", "anthropic", "google", "ollama"] = "openai"
-    LLM_MODEL: str = "gpt-4o-mini"
+    LLM_PROVIDER: Literal["openai", "deepseek", "anthropic", "google", "ollama"] = "deepseek"
+    LLM_MODEL: str = "deepseek-chat"
     
     # API Keys
     OPENAI_API_KEY: Optional[str] = None

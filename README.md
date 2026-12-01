@@ -41,19 +41,49 @@ python scripts/setup.py
 
 ```bash
 # Start all services
-docker-compose up -d
+docker compose up -d
 
 # Verify services are running
-docker-compose ps
+docker compose ps
 ```
 
 ### Environment Configuration
 
-Edit `.env` with your API keys:
+Copy `.env.example` to `.env` and fill in your values:
 
 ```bash
-OPENAI_API_KEY=your_api_key_here
-NEO4J_PASSWORD=your_password
+cp .env.example .env
+```
+
+#### LLM Provider Selection
+
+Choose your preferred LLM provider:
+
+**For OpenAI:**
+```bash
+OPENAI_API_KEY=your_openai_api_key
+LLM_PROVIDER=openai
+LLM_MODEL=gpt-4o-mini
+```
+
+**For DeepSeek:**
+```bash
+DEEPSEEK_API_KEY=sk-your-deepseek-api-key
+DEEPSEEK_BASE_URL=https://api.deepseek.com/v1
+LLM_PROVIDER=deepseek
+LLM_MODEL=deepseek-chat
+```
+
+**For Ollama (local models):**
+```bash
+LLM_PROVIDER=ollama
+LLM_MODEL=llama3
+```
+
+#### Infrastructure Settings:
+```bash
+NEO4J_PASSWORD=your_neo4j_password
+PHOENIX_API_KEY=your_phoenix_api_key  # optional
 ```
 
 ### Ingest Documents
@@ -177,7 +207,7 @@ Tracks metrics:
 | Neo4j | 7474/7687 | Knowledge graph |
 | Redis | 6379 | Caching |
 | Langfuse | 3000/2000 | Observability |
-| Phoenix | 6066/4080 | RAG evaluation |
+| Phoenix | 6006 | RAG evaluation dashboard |
 | Ollama | 11434 | Local LLMs |
 
 ## Development
