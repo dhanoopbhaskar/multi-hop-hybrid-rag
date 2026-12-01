@@ -3,7 +3,7 @@ name = "multi-hop-hybrid-rag"
 version = "0.1.0"
 description = "Agentic Multi-Hop Hybrid RAG System with Automated Evaluation & Self-Correction"
 readme = "README.md"
-requires-python = ">=3.10,<3.16"
+requires-python = ">=3.10,<3.15"
 dependencies = [
     # Core LLM & RAG
     "langchain>=0.2.0",
@@ -36,6 +36,9 @@ dependencies = [
     
     # Reranking
     "sentence-transformers>=2.6.0",
+    # huggingface_hub 1.17+ requires click>=8.4, which conflicts with
+    # deepeval's click<8.4 pin. 1.16.1 has no click requirement of its own.
+    "huggingface_hub==1.16.1",
     
     # Evaluation
     "ragas>=0.1.0",

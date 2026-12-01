@@ -23,7 +23,7 @@ Standard RAG fails on complex queries because naive vector similarity misses exa
 ### Prerequisites
 
 - Docker and Docker Compose
-- Python 3.10+
+- Python 3.10–3.14
 - OpenAI API key (or compatible LLM)
 
 ### Installation
