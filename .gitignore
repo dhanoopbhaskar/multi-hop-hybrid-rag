@@ -1,0 +1,86 @@
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# Virtual environments
+venv/
+ENV/
+env/
+.venv/
+.env
+env.bak/
+.venv.bak/
+
+# Data storage
+data/
+*.db
+*.sqlite
+*.sqlite3
+
+# Embeddings cache
+.cache/
+/embeddings/
+.vector_cache/
+
+# Logs
+*.log
+logs/
+
+# Models
+models/
+*.bin
+*.safetensors
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Test coverage
+htmlcov/
+.coverage
+.coverage.*
+.cache
+nosetests.xml
+coverage.xml
+*.cover
+.hypothesis/
+.pytest_cache/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Environment files
+.env
+
+# Docker
+docker-compose.override.yml
+
+# Langfuse
+data/langfuse/
+*.sqlite

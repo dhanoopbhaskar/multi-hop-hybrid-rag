@@ -1,0 +1,45 @@
+# Free / public-domain corpora used to test the Multi-Hop Hybrid RAG pipeline.
+#
+#   SEC 10-K filings : public domain, downloaded through sec-edgar-downloader
+#   IETF RFCs        : public domain / IETF Trust, downloaded from rfc-editor.org
+#   PubMed trials    : public abstracts, downloaded through NCBI E-utilities
+#
+# Run:  python scripts/prepare_datasets.py
+#
+# Override values from the command line, e.g.:
+#   python scripts/prepare_datasets.py --source sec --sec-tickers AAPL,MSFT
+
+sec:
+  tickers:
+    - AAPL
+    - MSFT
+    - NVDA
+  form: "10-K"
+  # Request this many filings per ticker. Only the newest primary document is
+  # normalised, so keep this at 1 for the default test corpus.
+  limit: 1
+  after: "2023-01-01"
+  # SEC requires a descriptive User-Agent with contact information.
+  # Override with the SEC_USER_AGENT environment variable if you like.
+  user_agent: "multi-hop-hybrid-rag-test admin@example.com"
+
+rfc:
+  # RFC 9110 = HTTP Semantics, RFC 8446 = TLS 1.3, RFC 6749 = OAuth 2.0
+  numbers:
+    - 9110
+    - 8446
+    - 6749
+  base_url: "https://www.rfc-editor.org/rfc"
+
+pubmed:
+  # Each entry becomes a topic tag on the downloaded records.
+  queries:
+    - name: semaglutide
+      term: "semaglutide AND randomized controlled trial[pt]"
+    - name: pembrolizumab
+      term: "pembrolizumab AND randomized controlled trial[pt]"
+  retmax_per_query: 2
+  base_url: "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
+  # NCBI asks API users to identify themselves.
+  email: "admin@example.com"
+  tool: "multi-hop-hybrid-rag-test"
