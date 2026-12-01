@@ -232,8 +232,11 @@ class MultiHopHybridRAG:
         # Step 3: Rerank and self-correct
         top_sources: List[Dict[str, Any]] = []
         if all_sources:
-            # Rerank based on relevance
-            reranked = self.crags.rerank(query, all_sources)
+            query_batches = [
+                (sub_query.question, sub_query_results[sub_query.id])
+                for sub_query in decomposed.sub_queries
+            ]
+            reranked = self._balanced_rerank(query_batches)
 
             # Check if we need corrective action
             should_proceed, _, rewritten_query = self.crags.should_proceed(
@@ -244,17 +247,18 @@ class MultiHopHybridRAG:
                 logger.info(f"Rewrite triggered: {rewritten_query}")
                 # Execute rewritten query
                 rw_decomposed = self.query_router.classify_query(rewritten_query)
-                extra_sources = []
                 for sq in rw_decomposed.sub_queries:
                     results = self._execute_sub_query_with_cache(sq)
                     sub_query_results[f"rewrite_{sq.id}"] = results
-                    extra_sources.extend(results)
+                    all_sources.extend(results)
+                    query_batches.append(
+                        (sq.question, sub_query_results[f"rewrite_{sq.id}"])
+                    )
 
-                if extra_sources:
-                    all_sources.extend(extra_sources)
-                    reranked = self.crags.rerank(query, all_sources)
+                if query_batches:
+                    reranked = self._balanced_rerank(query_batches)
 
-            top_sources = self._reranked_to_sources(reranked[:10], all_sources)
+            top_sources = self._reranked_to_sources(reranked, all_sources)
 
         # Step 4: Generate answer with citations
         answer = self._generate_answer(
@@ -297,6 +301,45 @@ class MultiHopHybridRAG:
         
         return response
     
+    def _balanced_rerank(
+        self,
+        query_batches: List[Tuple[str, List[Dict[str, Any]]]],
+        max_total: int = 10,
+    ) -> List[RerankedResult]:
+        """Rerank each sub-query separately, then round-robin the results.
+
+        A single rerank over the concatenated result set lets one company or
+        document dominate the context.  Keeping a small quota per sub-query
+        preserves evidence for every hop of a multi-hop question.
+        """
+        batches = [(question, results) for question, results in query_batches if results]
+        if not batches:
+            return []
+
+        per_batch = max(2, max_total // len(batches))
+        ranked_batches = [
+            self.crags.rerank(question, results, top_k=per_batch)
+            for question, results in batches
+        ]
+
+        balanced: List[RerankedResult] = []
+        seen = set()
+        for rank in range(per_batch):
+            for ranked in ranked_batches:
+                if rank >= len(ranked):
+                    continue
+                item = ranked[rank]
+                key = (
+                    str(item.id)
+                    if item.id not in (None, "")
+                    else item.text[:120]
+                )
+                if key in seen:
+                    continue
+                seen.add(key)
+                balanced.append(item)
+        return balanced[:max_total]
+
     @staticmethod
     def _reranked_to_sources(
         reranked: List[RerankedResult],
@@ -343,29 +386,45 @@ class MultiHopHybridRAG:
         return results
     
     def _execute_sub_query(self, sub_query: SubQuery) -> List[Dict[str, Any]]:
-        """Execute sub-query against appropriate data source."""
-        if sub_query.query_type.value == "vector_search":
-            dense_vector = self.embedding_model.embed_query(sub_query.question)
-            sparse_vector = self.embedding_model.create_sparse_vector(sub_query.question)
-            
-            return self.vector_store.hybrid_search(
-                query_text=sub_query.question,
-                dense_vector=dense_vector,
-                sparse_vector=sparse_vector,
-                limit=10
-            )
-        
-        elif sub_query.query_type.value == "graph_traversal":
-            with self.kg_extractor.neo4j_driver.session() as session:
-                cypher = """
-                MATCH (c:Company)-[:HAS_METRIC]->(m:Metric)
-                RETURN c.name as company, m.name as metric, m.value as value
-                LIMIT 20
-                """
-                records = session.run(cypher)
-                return [dict(r) for r in records]
-        
-        return []
+        """Execute sub-query against the best available data source.
+
+        Only vector search and graph traversal are backed by real stores in
+        this project. SQL/table sub-queries (and graph queries when the graph
+        is empty) fall back to hybrid vector search instead of returning
+        nothing.
+        """
+        if sub_query.query_type.value == "graph_traversal":
+            try:
+                with self.kg_extractor.neo4j_driver.session() as session:
+                    cypher = """
+                    MATCH (c:Company)-[:HAS_METRIC]->(m:Metric)
+                    RETURN c.name as company, m.name as metric, m.value as value
+                    LIMIT 20
+                    """
+                    records = session.run(cypher)
+                    graph_results = [dict(r) for r in records]
+                if graph_results:
+                    return graph_results
+                logger.info(
+                    "Graph traversal returned no rows; falling back to "
+                    "vector search"
+                )
+            except Exception:
+                logger.warning(
+                    "Graph traversal failed; falling back to vector search",
+                    exc_info=True,
+                )
+
+        dense_vector = self.embedding_model.embed_query(sub_query.question)
+        sparse_vector = self.embedding_model.create_sparse_vector(
+            sub_query.question
+        )
+        return self.vector_store.hybrid_search(
+            query_text=sub_query.question,
+            dense_vector=dense_vector,
+            sparse_vector=sparse_vector,
+            limit=30
+        )
     
     def _generate_answer(
         self,
@@ -379,8 +438,8 @@ class MultiHopHybridRAG:
         
         # Format context with citations
         context_text = "\n\n".join([
-            f"[{i+1}] {c.get('text', '')[:500]}..."
-            for i, c in enumerate(context[:5])
+            f"[{i+1}] {c.get('text', '')[:1200]}..."
+            for i, c in enumerate(context[:10])
         ])
         
         prompt = f"""
@@ -411,12 +470,13 @@ class MultiHopHybridRAG:
         )
         
         try:
-            data = json.loads(response)
+            from ..utils.json_response import parse_json_response
+            data = parse_json_response(response)
             return RAGResponse(
                 answer=data.get("answer", response),
                 citations=data.get("citations", [])
             )
-        except json.JSONDecodeError:
+        except ValueError:
             return RAGResponse(answer=response)
     
     def _extract_citations(self, text: str) -> List[str]:

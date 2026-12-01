@@ -239,6 +239,17 @@ python scripts/main.py query "What was Company A's revenue in 2023?"
 python scripts/main.py query "..." --format json
 ```
 
+### Free real-world corpus (SEC 10-K + RFC + PubMed)
+
+A setup for testing with entirely free public documents is documented in
+[`DATASETS.md`](DATASETS.md):
+
+```bash
+python scripts/prepare_datasets.py          # download + normalise + golden set
+python scripts/ingest_corpus.py --limit 3   # batch ingest into Qdrant
+python scripts/evaluate.py --dataset-path data/golden_dataset.json
+```
+
 ### Inspect each layer directly
 
 ```bash

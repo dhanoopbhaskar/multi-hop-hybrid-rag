@@ -54,6 +54,12 @@ dependencies = [
     "numpy>=1.24.0",
 ]
 
+[project.optional-dependencies]
+# Extra used only by scripts/prepare_datasets.py for SEC 10-K downloads.
+data = [
+    "sec-edgar-downloader>=5.0.0",
+]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src"]
 

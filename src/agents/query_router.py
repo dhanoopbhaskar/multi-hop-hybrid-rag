@@ -88,15 +88,19 @@ class QueryRouterAgent:
     
     For each sub-query, specify:
     - The exact question
-    - The data source needed (vector, graph, table, sql)
+    - The data source needed (vector or graph)
     - Any filters or scope limitations
-    
+
+    The running system supports hybrid vector search and knowledge-graph
+    traversal. SQL and table stores are not available, so numeric or tabular
+    questions must use ``vector_search`` (the tables are indexed as text).
+
     Return JSON:
     {{
         "sub_queries": [
             {{
                 "question": "...",
-                "type": "vector_search|graph_traversal|table_query|sql_query",
+                "type": "vector_search|graph_traversal",
                 "filters": {{...}}
             }}
         ]
@@ -178,8 +182,8 @@ class QueryRouterAgent:
         try:
             response = self.llm_client.generate(prompt, temperature=0.0)
             
-            import json
-            data = json.loads(response)
+            from ..utils.json_response import parse_json_response
+            data = parse_json_response(response)
             
             sub_queries = []
             for i, sq_data in enumerate(data.get("sub_queries", [])):

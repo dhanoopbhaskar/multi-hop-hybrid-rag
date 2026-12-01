@@ -137,8 +137,8 @@ class KnowledgeGraphExtractor:
         relationships = []
         
         try:
-            import json
-            data = json.loads(response)
+            from ..utils.json_response import parse_json_response
+            data = parse_json_response(response)
             
             for ent_data in data.get("entities", []):
                 entity = Entity(
@@ -173,8 +173,8 @@ class KnowledgeGraphExtractor:
         temporal_data = []
         
         try:
-            import json
-            data = json.loads(response)
+            from ..utils.json_response import parse_json_response
+            data = parse_json_response(response)
             
             for td in data.get("temporal_data", []):
                 link = TemporalLink(

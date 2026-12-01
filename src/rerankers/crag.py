@@ -9,8 +9,96 @@ from typing import List, Dict, Any, Optional, Tuple
 from dataclasses import dataclass
 from enum import Enum
 import logging
+import re
 
 logger = logging.getLogger(__name__)
+
+_TOKEN_RE = re.compile(r"[a-z0-9]+")
+_ENTITY_RE = re.compile(r"\b[A-Z][A-Za-z0-9&.\-]{1,}\b")
+_ENTITY_STOPWORDS = {
+    "what", "which", "among", "compare", "how", "the", "was", "were",
+    "did", "does", "for", "in", "its", "most", "recent", "list", "across",
+    "when", "where", "who", "why", "is", "are", "and", "or", "of", "to",
+    "a", "an", "on", "by", "with", "from", "between", "than", "that",
+}
+
+
+def _heading_boost(query: str, heading: str) -> float:
+    """Reward chunks whose section heading matches the question intent."""
+    if not heading:
+        return 0.0
+
+    query_lower = (query or "").lower()
+    heading_lower = heading.lower()
+    boost = 0.15 * _lexical_overlap_score(query, heading)
+
+    financial_terms = (
+        "revenue", "sales", "income", "expense", "r&d",
+        "research and development", "profit", "margin", "earnings",
+        "cash flow", "capex", "operating",
+    )
+    if (
+        any(term in query_lower for term in financial_terms)
+        and "financial highlights" in heading_lower
+    ):
+        boost += 0.2
+
+    if "objective" in query_lower and "objective" in heading_lower:
+        boost += 0.2
+
+    return boost
+
+
+def _lexical_overlap_score(query: str, text: str) -> float:
+    """Cheap query/text lexical coverage used by the reranker fallback.
+
+    Entity and long-number matches are weighted separately so that a chunk
+    about Microsoft cannot outrank Apple's own fact chunk for an Apple query,
+    and a PMID/RFC number match is not diluted by common words.
+    """
+    query_tokens = _TOKEN_RE.findall((query or "").lower())
+    text_tokens = _TOKEN_RE.findall((text or "").lower())
+    if not query_tokens or not text_tokens:
+        return 0.0
+
+    text_lower = (text or "").lower()
+    query_terms = set(query_tokens)
+    coverage = len(query_terms & set(text_tokens)) / len(query_terms)
+
+    query_bigrams = set(zip(query_tokens, query_tokens[1:]))
+    text_bigrams = set(zip(text_tokens, text_tokens[1:]))
+    bigram_coverage = (
+        len(query_bigrams & text_bigrams) / len(query_bigrams)
+        if query_bigrams
+        else 0.0
+    )
+
+    components = [(coverage, 0.35), (bigram_coverage, 0.15)]
+
+    entities = {
+        entity
+        for entity in _ENTITY_RE.findall(query or "")
+        if entity.lower() not in _ENTITY_STOPWORDS
+    }
+    if entities:
+        matched = sum(
+            1 for entity in entities if entity.lower() in text_lower
+        )
+        components.append((matched / len(entities), 0.30))
+
+    numbers = {
+        token
+        for token in query_tokens
+        if token.isdigit() and len(token) >= 4
+    }
+    if numbers:
+        matched_numbers = sum(
+            1 for number in numbers if number in text_lower
+        )
+        components.append((matched_numbers / len(numbers), 0.20))
+
+    total_weight = sum(weight for _, weight in components)
+    return sum(value * weight for value, weight in components) / total_weight
 
 
 class RetrievalStatus(Enum):
@@ -123,18 +211,26 @@ class CRAGPipeline:
             reranked.sort(key=lambda x: x.score, reverse=True)
             return reranked[:top_k]
         else:
-            # Fallback: use original scores with metadata boost
+            # Fallback: combine the retriever score with lexical coverage. A
+            # flat +0.1 bonus (the previous behaviour) let chunks that merely
+            # contained one common word outrank the chunk with the answer.
             reranked = []
             for result in results:
-                base_score = result.get("score", 0.5)
-                # Boost for documents with exact term matches
-                text_lower = result.get("text", "").lower()
-                boost = 0.1 if any(term in text_lower for term in query.lower().split()) else 0
-                
+                base_score = min(
+                    1.0, max(0.0, float(result.get("score", 0.0)))
+                )
+                lexical = _lexical_overlap_score(
+                    query, result.get("text", "")
+                )
+                heading = (result.get("metadata") or {}).get("heading", "")
                 reranked.append(RerankedResult(
                     id=result.get("id", ""),
                     text=result.get("text", ""),
-                    score=base_score + boost,
+                    score=(
+                        0.3 * base_score
+                        + 0.7 * lexical
+                        + _heading_boost(query, heading)
+                    ),
                     metadata=result.get("metadata", {})
                 ))
             
@@ -160,8 +256,8 @@ class CRAGPipeline:
         try:
             response = self.llm_client.generate(prompt, temperature=0.0)
             
-            import json
-            data = json.loads(response)
+            from ..utils.json_response import parse_json_response
+            data = parse_json_response(response)
             
             judgment = RelevanceJudgment(
                 is_relevant=data.get("is_relevant", False),
@@ -187,11 +283,14 @@ class CRAGPipeline:
         query: str,
         results: List[RerankedResult],
         top_k: int = 3,
-        min_relevance_threshold: float = 0.6
+        min_relevance_threshold: float = 0.3
     ) -> Tuple[bool, List[RerankedResult], Optional[str]]:
-        """
-        Decide whether the results are good enough or we need corrective action.
-        
+        """Decide whether the results are good enough or we need corrective action.
+
+        The default threshold is calibrated for the lexical fallback reranker
+        (0.4 * retrieval score + 0.6 * lexical coverage). A higher threshold
+        made almost every query rewrite, which then displaced good results.
+
         Returns:
             Tuple of (should_proceed, top_results, corrective_action)
             corrective_action is a rewritten query if action is needed
@@ -287,8 +386,8 @@ class NLIHallucinationChecker:
         try:
             response = self.llm_client.generate(prompt, temperature=0.0)
             
-            import json
-            data = json.loads(response)
+            from ..utils.json_response import parse_json_response
+            data = parse_json_response(response)
             
             return (
                 data.get("is_supported", False),

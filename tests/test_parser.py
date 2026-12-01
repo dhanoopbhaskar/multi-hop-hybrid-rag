@@ -19,6 +19,28 @@ class TestDocumentParser:
         assert chunker.chunk_size == 256
         assert chunker.chunk_overlap == 50
 
+    def test_chunker_prefixes_heading_on_later_chunks(self):
+        """Later child chunks retain their section heading for retrieval."""
+        chunker = SemanticChunker(chunk_size=40, chunk_overlap=5)
+        chunk = ParsedChunk(
+            doc_id="doc",
+            section_id="sec_1",
+            chunk_id="chunk_1",
+            text="word " * 300,
+            chunk_index=0,
+            metadata={
+                "heading": "Item 7. MD&A",
+                "doc_title": "Example Corp 10-K",
+            },
+        )
+
+        children = chunker.chunk_section(chunk)
+
+        assert len(children) > 1
+        assert children[1].text.startswith("Example Corp 10-K")
+        assert "Item 7. MD&A" in children[1].text
+        assert children[0].text.startswith("Example Corp 10-K")
+
 
 class TestParsedChunk:
     """Tests for ParsedChunk dataclass."""

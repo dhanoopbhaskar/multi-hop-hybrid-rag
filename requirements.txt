@@ -46,6 +46,9 @@ tqdm>=4.66.0
 pandas>=2.0.0
 numpy>=1.24.0
 
+# Test data (scripts/prepare_datasets.py)
+sec-edgar-downloader>=5.0.0
+
 # Development
 pytest>=7.0.0
 ruff>=0.1.0

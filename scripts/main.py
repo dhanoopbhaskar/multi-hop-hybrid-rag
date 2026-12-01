@@ -141,8 +141,26 @@ def get_llm_client() -> LLMClientProtocol:
     """
     
     provider = os.getenv("LLM_PROVIDER", "openai").lower()
-    api_key = os.getenv("OPENAI_API_KEY") or os.getenv("DEEPSEEK_API_KEY") or os.getenv("ANTHROPIC_API_KEY")
     model = os.getenv("LLM_MODEL", "gpt-4o-mini")
+
+    # Select the key that belongs to the configured provider. Falling back to
+    # OPENAI_API_KEY first (as the old code did) sends the wrong key to
+    # DeepSeek/Anthropic and produces a confusing 401.
+    provider_keys = {
+        "openai": ("OPENAI_API_KEY",),
+        "deepseek": ("DEEPSEEK_API_KEY", "OPENAI_API_KEY"),
+        "anthropic": ("ANTHROPIC_API_KEY", "OPENAI_API_KEY"),
+        "google": ("GOOGLE_API_KEY", "OPENAI_API_KEY"),
+        "ollama": ("OLLAMA_API_KEY", "OPENAI_API_KEY"),
+    }
+    api_key = next(
+        (
+            os.getenv(name)
+            for name in provider_keys.get(provider, ("OPENAI_API_KEY",))
+            if os.getenv(name)
+        ),
+        None,
+    )
     
     # Create appropriate client based on provider
     if provider == "deepseek":

@@ -157,6 +157,54 @@ def test_query_without_retrieval_results_still_returns(rag):
     assert response.debug_info["source_count"] == 0
 
 
+def test_unsupported_sub_query_types_fall_back_to_vector_search(rag):
+    from src.agents.query_router import SubQuery, SubQueryType
+
+    for query_type in (SubQueryType.SQL_QUERY, SubQueryType.TABLE_QUERY):
+        searches_before = rag.vector_store.search_calls
+        results = rag._execute_sub_query(
+            SubQuery(
+                id="sq_fallback",
+                question="What was Company A revenue in 2023?",
+                query_type=query_type,
+                required_entities=[],
+            )
+        )
+
+        assert results
+        assert rag.vector_store.search_calls > searches_before
+
+
+def test_balanced_rerank_keeps_each_sub_query_represented(rag):
+    from src.rerankers.crag import RerankedResult
+
+    class FakeCrags:
+        def rerank(self, query, results, top_k=10):
+            return [
+                RerankedResult(
+                    id=result["id"],
+                    text=result["text"],
+                    score=result.get("score", 0.5),
+                    metadata={},
+                )
+                for result in results[:top_k]
+            ]
+
+    rag.crags = FakeCrags()
+    batches = [
+        (f"query {index}", [
+            {"id": f"{index}-{rank}", "text": f"result {rank}"}
+            for rank in range(3)
+        ])
+        for index in range(3)
+    ]
+
+    reranked = rag._balanced_rerank(batches, max_total=6)
+
+    assert [item.id for item in reranked[:3]] == ["0-0", "1-0", "2-0"]
+    assert len(reranked) == 6
+
+
 def test_ingest_document_chunks_embeds_and_indexes(rag):
     section = ParsedChunk(
         doc_id="company_a_10k",

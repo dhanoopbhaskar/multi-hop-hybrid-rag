@@ -28,6 +28,7 @@ from qdrant_client.models import (
     FusionQuery,
     MatchAny,
     MatchValue,
+    Modifier,
     PointStruct,
     Prefetch,
     ScoredPoint,
@@ -147,7 +148,13 @@ class HybridVectorStore:
         self.collection_name = collection_name
         self.vector_size = int(vector_size)
         self.recreate_on_schema_mismatch = recreate_on_schema_mismatch
-        self.client = client or QdrantClient(host=host, port=port)
+        self.client = client or QdrantClient(
+            host=host,
+            port=port,
+            # Bulk ingestion of large filings can exceed the client's short
+            # default request timeout.
+            timeout=120,
+        )
 
         self._ensure_collection_exists()
 
@@ -195,6 +202,13 @@ class HybridVectorStore:
             return False
         if not sparse_vectors or SPARSE_VECTOR_NAME not in sparse_vectors:
             return False
+        if (
+            getattr(
+                sparse_vectors[SPARSE_VECTOR_NAME], "modifier", None
+            )
+            != Modifier.IDF
+        ):
+            return False
         return True
 
     def _create_collection(self, recreate: bool) -> None:
@@ -211,7 +225,11 @@ class HybridVectorStore:
                 )
             },
             sparse_vectors_config={
-                SPARSE_VECTOR_NAME: SparseVectorParams(),
+                # IDF weighting makes rare terms (PMID, ticker, RFC number)
+                # dominate common words in the lexical branch.
+                SPARSE_VECTOR_NAME: SparseVectorParams(
+                    modifier=Modifier.IDF
+                ),
             },
             hnsw_config={"ef_construct": 200, "m": 50},
         )

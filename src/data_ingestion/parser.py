@@ -169,6 +169,14 @@ class DocumentParser:
 
         chunks: List[ParsedChunk] = []
         chunk_counter = 0
+        doc_title: Optional[str] = None
+        for builder in builders:
+            if builder["heading"] and (
+                builder["label"] == "title" or builder["level"] == 1
+            ):
+                doc_title = builder["heading"]
+                break
+
         for builder in builders:
             text = "\n".join(
                 block for block in builder["blocks"] if block
@@ -186,6 +194,7 @@ class DocumentParser:
                     parent_section=builder["parent_id"],
                     metadata={
                         "heading": builder["heading"],
+                        "doc_title": doc_title,
                         "level": builder["level"],
                         "page_number": builder["page_number"],
                         "docling_label": builder["label"],
@@ -321,11 +330,27 @@ class SemanticChunker:
             end = min(start + self.chunk_size, len(tokens))
             chunk_text = encoder.decode(tokens[start:end])
 
+            # Later chunks lose the section heading that opened the section.
+            # Prefixing the document title and heading gives every child chunk
+            # enough context to embed and retrieve well, especially for table
+            # fragments and PubMed abstract sections that omit the PMID.
+            metadata = chunk.metadata or {}
+            heading = metadata.get("heading")
+            doc_title = metadata.get("doc_title")
+            context_lines: List[str] = []
+            if doc_title and doc_title not in chunk_text[: len(doc_title) + 20]:
+                context_lines.append(doc_title)
+            if heading and child_idx > 0 and heading != doc_title:
+                context_lines.append(heading)
+            prefix = (
+                "\n\n".join(context_lines) + "\n\n" if context_lines else ""
+            )
+
             child = ParsedChunk(
                 doc_id=chunk.doc_id,
                 section_id=f"{chunk.section_id}_child",
                 chunk_id=f"{chunk.chunk_id}_c{child_idx}",
-                text=chunk_text,
+                text=prefix + chunk_text,
                 chunk_index=child_idx,
                 parent_section=chunk.section_id,
                 metadata={**(chunk.metadata or {}), "parent_section_id": chunk.section_id},
