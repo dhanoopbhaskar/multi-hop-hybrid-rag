@@ -21,6 +21,7 @@ dependencies = [
     
     # Document parsing
     "docling>=0.5.0",
+    "docling-slim[format-xml-xbrl]",
     "unstructured>=0.15.0",
     "pydantic>=2.0.0",
     

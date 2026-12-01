@@ -261,10 +261,22 @@ def promote_sec_headings(markdown: str) -> str:
 
 
 def sec_html_to_markdown(html_path: Path, title: str) -> str:
-    """Convert an SEC primary document to section-aware Markdown."""
-    from docling.document_converter import DocumentConverter
+    """Convert an SEC primary document to section-aware Markdown.
 
-    result = DocumentConverter().convert(str(html_path))
+    SEC filings are inline XBRL (iXBRL), which Docling routes to its XBRL
+    backend.  That backend needs the filing's remote taxonomy; with fetching
+    disabled it logs a warning and falls back to plain HTML anyway.  The
+    authoritative facts are rendered from the SEC company-facts API (see
+    :func:`sec_financial_highlights`), so the HTML backend is selected
+    explicitly to keep conversion offline and quiet.
+    """
+    from docling.datamodel.base_models import InputFormat
+    from docling.document_converter import DocumentConverter, HTMLFormatOption
+
+    converter = DocumentConverter(
+        format_options={InputFormat.XML_XBRL: HTMLFormatOption()}
+    )
+    result = converter.convert(str(html_path))
     markdown = result.document.export_to_markdown()
     markdown = strip_empty_tables(markdown)
     markdown = promote_sec_headings(markdown)
