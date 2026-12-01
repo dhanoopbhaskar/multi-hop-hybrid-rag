@@ -249,7 +249,7 @@ class MultiHopHybridRAG:
         # Step 5: Verify for hallucinations
         is_valid, confidence = self.hallucination_checker.check_answer(
             answer=answer.answer,
-            context=[s.get("text", "") for s in top_sources]
+            context_chunks=[s.get("text", "") for s in top_sources]
         )
         
         # Step 6: Build response
@@ -380,10 +380,8 @@ class MultiHopHybridRAG:
         return re.findall(r'\[\d+\]', text)
     
     def _get_cache_key(self, query: str) -> Optional[str]:
-        """Get cache key for query if Redis is available."""
-        if self.redis:
-            return f"query:{hash(query)}"
-        return None
+        """Get the in-process cache key for a query."""
+        return f"query:{hash(query)}"
     
     def _log_query(self, query: str, response: RAGResponse) -> None:
         """Log query for observability."""

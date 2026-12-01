@@ -3,13 +3,21 @@ Layout-aware document parser using Docling for financial documents.
 Preserves tables, footnotes, and section hierarchies.
 """
 
-from typing import List, Dict, Any, Optional
+from __future__ import annotations
+
+from typing import List, Dict, Any, Optional, TYPE_CHECKING
 from dataclasses import dataclass
 from pathlib import Path
 import logging
 
-from docling.backend.docling_backend import DoclingDocument
-from docling.core.types.doc import Document, Section
+if TYPE_CHECKING:
+    # Parsing dependencies are only needed at runtime when a document is
+    # actually parsed, so keep them out of import time. This also keeps the
+    # parser importable for unit tests when Docling is not installed.
+    from docling_core.types.doc import DoclingDocument
+
+    Document = DoclingDocument
+    Section = Any
 
 logger = logging.getLogger(__name__)
 

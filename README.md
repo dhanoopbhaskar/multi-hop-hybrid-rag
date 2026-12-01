@@ -182,6 +182,49 @@ print(f"Confidence: {response.confidence}")
 - NLI hallucination checker
 - Audit trail for all claims
 
+## Testing
+
+### Unit & pipeline tests (no services, no API keys)
+
+```bash
+# Run the whole suite
+pytest tests -q
+
+# Just the mocked end-to-end pipeline tests
+pytest tests/test_rag_pipeline.py -q
+```
+
+`tests/test_rag_pipeline.py` wires `MultiHopHybridRAG` with in-memory fakes for the
+LLM, embedding model, vector store and KG extractor. It covers query routing,
+sub-query execution, reranking, citation generation, the hallucination check,
+caching, and document ingestion. No Docker, network or model downloads required.
+
+### Live smoke test (requires infrastructure + API keys)
+
+```bash
+docker compose up -d
+docker compose ps                  # qdrant, neo4j, redis should be healthy
+
+python scripts/main.py info        # confirm provider/model from .env
+python scripts/main.py ingest data/sample.pdf --doc-id sample
+python scripts/main.py query "What was Company A's revenue in 2023?"
+python scripts/main.py query "..." --format json
+```
+
+### Inspect each layer directly
+
+```bash
+# Qdrant collections / point count
+curl -s localhost:6333/collections
+
+# Neo4j entities
+docker compose exec neo4j cypher-shell -u neo4j -p "$NEO4J_PASSWORD" \
+  "MATCH (n) RETURN labels(n), count(*)"
+
+# Redis query cache
+docker compose exec redis redis-cli keys 'subq:*'
+```
+
 ## Evaluation
 
 ```bash

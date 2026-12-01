@@ -4,7 +4,12 @@ import os
 
 
 class Settings(BaseSettings):
-    model_config = {"env_file": ".env", "env_file_encoding": "utf-8"}
+    model_config = {
+        "env_file": ".env",
+        "env_file_encoding": "utf-8",
+        # The .env also holds docker-compose secrets that are not app settings.
+        "extra": "ignore",
+    }
     
     # LLM Settings - Multi-provider support
     LLM_PROVIDER: Literal["openai", "deepseek", "anthropic", "google", "ollama"] = "deepseek"

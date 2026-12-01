@@ -12,6 +12,12 @@ import os
 from pathlib import Path
 from typing import Optional, Protocol
 
+from dotenv import load_dotenv
+
+# scripts/main.py reads configuration from the process environment, so load
+# the project .env before any getenv() calls (configs.settings loads it too).
+load_dotenv()
+
 from src.data_ingestion.parser import DocumentParser, SemanticChunker, ParsedChunk
 from src.embeddings.vector_store import HybridVectorStore, EmbeddingModel
 from src.knowledge_graph.extractor import KnowledgeGraphExtractor

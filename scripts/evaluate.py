@@ -10,6 +10,7 @@ import logging
 from pathlib import Path
 
 from src.pipeline.rag_pipeline import EvaluationPipeline, MultiHopHybridRAG
+from scripts.main import create_rag_system
 from configs.settings import settings
 
 logging.basicConfig(level=logging.INFO)

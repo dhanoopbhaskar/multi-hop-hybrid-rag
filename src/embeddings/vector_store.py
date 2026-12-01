@@ -11,8 +11,8 @@ import logging
 
 from qdrant_client import QdrantClient
 from qdrant_client.models import (
-    PointStruct, PayloadSF, Filter, MatchValue, 
-    Distance, VectorParams, SparseVectorIndexParams
+    PointStruct, FieldCondition, Filter, MatchValue,
+    Distance, VectorParams
 )
 
 logger = logging.getLogger(__name__)
@@ -150,7 +150,7 @@ class HybridVectorStore:
         if filter_conditions:
             conditions = []
             for key, value in filter_conditions.items():
-                conditions.append(PayloadSF(key=key, match=MatchValue(value=value)))
+                conditions.append(FieldCondition(key=key, match=MatchValue(value=value)))
             if conditions:
                 query_filter = Filter(conditions=conditions)
         
@@ -187,14 +187,23 @@ class EmbeddingModel:
         self,
         model_name: str = "text-embedding-3-large",
         api_key: str = None,
-        device: str = "cuda" if np.cuda.is_available() else "cpu"
+        device: Optional[str] = None
     ):
         self.model_name = model_name
         self.api_key = api_key
-        self.device = device
+        self.device = device or self._detect_device()
         self._client = None
         self._sentence_model = None
     
+    @staticmethod
+    def _detect_device() -> str:
+        """Pick the best available device for local embedding models."""
+        try:
+            import torch
+            return "cuda" if torch.cuda.is_available() else "cpu"
+        except ImportError:
+            return "cpu"
+
     def _get_openai_client(self):
         """Get OpenAI client for embeddings."""
         from openai import OpenAI
