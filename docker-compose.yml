@@ -14,7 +14,7 @@ services:
     environment:
       - QDRANT__NETWORK__ENABLE_CORS=true
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:6333/health"]
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/localhost/6333 && echo -e \"GET /readyz HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n\" >&3 && timeout 3 cat <&3 | grep -q \"all shards are ready\" && exec 3>&-'"]
       interval: 10s
       timeout: 5s
       retries: 3
@@ -35,10 +35,9 @@ services:
       - NEO4J_apoc_export_file_enabled=true
       - NEO4J_apoc_import_file_enabled=true
       - NEO4J_apoc_import_file_use__neo4j__config=true
-      - NEO4J_dbms_security_procedure_unrestricted=apoc.import.*
       - NEO4J_dbms_security_procedures_unrestricted=apoc.*
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:7474"]
+      test: ["CMD-SHELL", "wget -q -O- http://localhost:7474/ | grep -q 'bolt_routing'"]
       interval: 10s
       timeout: 5s
       retries: 3
@@ -71,8 +70,12 @@ services:
     environment:
       - LANGFUSE_HOST=http://localhost:3000
       - DATABASE_URL=postgresql://langfuse:langfuse@postgres:5432/langfuse
+      - CLICKHOUSE_URL=http://clickhouse:8123
+      - CLICKHOUSE_MIGRATION_URL=clickhouse://default:clickhouse_password@clickhouse:8123/default
       - CLICKHOUSE_HOST=clickhouse
       - CLICKHOUSE_DATABASE=default
+      - CLICKHOUSE_USER=default
+      - CLICKHOUSE_PASSWORD=clickhouse_password
       - OPENAI_API_KEY=${OPENAI_API_KEY}
     volumes:
       - ./data/langfuse:/app/data
@@ -102,11 +105,14 @@ services:
     ports:
       - "8123:8123"  # HTTP interface
       - "9000:9000"  # Native interface
+    environment:
+      - CLICKHOUSE_USER=default
+      - CLICKHOUSE_PASSWORD=clickhouse_password
     volumes:
       - ./data/clickhouse:/var/lib/clickhouse
       - ./clickhouse_config.xml:/etc/clickhouse-server/config.d/memory_only.xml:ro
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8123/ping"]
+      test: ["CMD-SHELL", "wget -q -O- http://localhost:8123/ping | grep -q 'Ok'"]
       interval: 10s
       timeout: 5s
       retries: 3

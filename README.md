@@ -201,14 +201,291 @@ Tracks metrics:
 
 ## Services
 
-| Service | Port | Purpose |
-|---------|------|---------|
-| Qdrant | 6333 | Vector database |
-| Neo4j | 7474/7687 | Knowledge graph |
-| Redis | 6379 | Caching |
-| Langfuse | 3000/2000 | Observability |
-| Phoenix | 6006 | RAG evaluation dashboard |
-| Ollama | 11434 | Local LLMs |
+The system runs on Docker Compose with the following infrastructure services:
+
+### Vector Database: Qdrant
+
+**Port:** 6333 (REST API), 6334 (Prometheus metrics)
+
+**Purpose:** Hybrid vector storage combining dense embeddings with sparse BM25 vectors for optimal retrieval accuracy.
+
+**Key Features:**
+- **Hybrid Search:** Combines dense (semantic) and sparse (BM25/SPLADE) vectors with configurable alpha weighting
+- **Vector Size:** 3072 dimensions (optimized for OpenAI text-embedding-3-large)
+- **Distance Metric:** Cosine similarity
+- **Configuration:** See `qdrant_config.yaml` for performance tuning
+
+**Access:**
+- REST API: `http://localhost:6333`
+- Python client: `qdrant-client` library
+- Web UI (optional): Enable via Qdrant Web UI plugin
+
+**Customization:**
+```yaml
+# In qdrant_config.yaml
+vectors:
+  size: 3072
+  distance: Cosine
+storage:
+  performance:
+    max_thread_count: 8
+    search_memory_limit: 2000000000  # 2GB
+    index_memory_limit: 1000000000   # 1GB
+```
+
+**Environment Variables:**
+```bash
+QDRANT_HOST=localhost
+QDRANT_PORT=6333
+QDRANT_COLLECTION=financial_filings_hybrid
+```
+
+---
+
+### Knowledge Graph: Neo4j
+
+**Ports:** 7474 (Browser HTTP), 7687 (Bolt Protocol)
+
+**Purpose:** Multi-hop graph traversals for structured entity relationships (companies, metrics, dates, risks).
+
+**Key Features:**
+- **Entity Types:** Companies, Metrics, Dates, Tickers, Risk Factors
+- **Relationships:** Financial metrics, temporal links, company comparisons
+- **APOC Procedures:** Enabled for advanced graph operations
+- **Schema Constraints:** Unique constraints on entity IDs, indexes on names/tickers
+
+**Access:**
+- Browser: `http://localhost:7474` (login: neo4j / password from `NEO4J_PASSWORD`)
+- Bolt: `bolt://localhost:7687`
+- Python: `neo4j` driver
+
+**Graph Schema:**
+```cypher
+// Entities
+(Company:Entity {id, name, ticker, confidence})
+(Metric:Entity {id, name, value, unit, confidence})
+(Date:Entity {id, date, year, quarter})
+
+// Relationships
+(Company)-[:HAS_METRIC]->(Metric)
+(Company)-[:TRADING_IN_YEAR]->(Date)
+(Metric)-[:TEMPORAL_LINK]->(Date)
+```
+
+**Environment Variables:**
+```bash
+NEO4J_URI=bolt://localhost:7687
+NEO4J_USER=neo4j
+NEO4J_PASSWORD=neo4j_password  # Change this!
+```
+
+---
+
+### Caching Layer: Redis
+
+**Port:** 6379
+
+**Purpose:** Query result caching (5-minute TTL) and session storage for improved performance.
+
+**Key Features:**
+- **Sub-query Cache:** Caches individual sub-query results
+- **TTL:** 5-minute expiration for freshness balance
+- **Persistence:** RDB snapshots enabled
+
+**Usage in Code:**
+```python
+# Caching with Redis
+cache_key = f"subq:{sub_query.question}"
+cached = redis.get(cache_key)
+if cached:
+    return json.loads(cached)
+
+# Cache for 5 minutes
+redis.setex(cache_key, 300, json.dumps(results))
+```
+
+**Environment Variables:**
+```bash
+REDIS_HOST=localhost
+REDIS_PORT=6379
+```
+
+---
+
+### Observability: Langfuse
+
+**Ports:** 3000 (Web UI), 2000 (API)
+
+**Purpose:** LLM prompt/ response tracing, latency monitoring, and usage analytics.
+
+**Key Features:**
+- **Prompt Tracking:** Full visibility into user queries and system prompts
+- **LLM Metrics:** Token usage, latency, cost tracking
+- **Trace Visualization:** End-to-end tracing of query execution
+- **Prompt Management:** Version control for system prompts
+
+**Access:**
+- Web UI: `http://localhost:3000`
+- API: `http://localhost:2000`
+
+**Usage:**
+```python
+from langfuse import Langfuse
+
+langfuse = Langfuse(
+    public_key=os.getenv("LANGFUSE_PUBLIC_KEY"),
+    secret_key=os.getenv("LANGFUSE_SECRET_KEY"),
+    base_url="http://localhost:2000"
+)
+
+# Log query traces
+langfuse.log({
+    "query": user_query,
+    "response": answer,
+    "sources": citations
+})
+```
+
+**Environment Variables:**
+```bash
+LANGFUSE_PUBLIC_KEY=your_public_key
+LANGFUSE_SECRET_KEY=your_secret_key
+LANGFUSE_BASE_URL=http://localhost:2000
+```
+
+---
+
+### RAG Evaluation: Arize Phoenix
+
+**Port:** 6006
+
+**Purpose:** RAG-specific evaluation metrics (faithfulness, relevance, hallucination rate) and model drift detection.
+
+**Key Features:**
+- **Evaluation Dataset Tracking:** Monitor golden dataset performance
+- **Embeddings Viewer:** Analyze embedding clusters
+- **Hallucination Detection:** Identify hallucinated claims in responses
+- **Model Comparison:** A/B test different retriever/reader configurations
+
+**Access:** `http://localhost:6006`
+
+**Setup:**
+```bash
+# Start Ollama embeddings model for Phoenix
+ollama pull mxbai-embed-large
+
+# Phoenix will auto-detect embeddings from OpenTelemetry traces
+```
+
+**Environment Variables:**
+```bash
+PHOENIX_API_KEY=your_phoenix_api_key
+```
+
+---
+
+### Local LLMs: Ollama
+
+**Port:** 11434
+
+**Purpose:** Run local LLMs for development, privacy-sensitive queries, or when API costs are a concern.
+
+**Key Features:**
+- **Local Inference:** No API calls required
+- **Multiple Models:** Support for llama3, mistral, phoenix, etc.
+- **Embeddings:** Local embedding models for vector search
+
+**Recommended Models:**
+```bash
+# Chat models
+ollama pull llama3.1:latest
+ollama pull mistral:latest
+
+# Embedding models (for retrieval)
+ollama pull nomic-embed-text:latest
+ollama pull mxbai-embed-large:latest
+```
+
+**Usage in Code:**
+```python
+# Configure to use Ollama
+LLM_PROVIDER=ollama
+LLM_MODEL=llama3.1
+
+# In code
+client = OpenAI(
+    api_key="ollama",
+    base_url="http://localhost:11434/api"
+)
+```
+
+**Environment Variables:**
+```bash
+LLM_PROVIDER=ollama
+LLM_MODEL=llama3.1:latest
+OLLAMA_API_BASE=http://localhost:11434
+```
+
+---
+
+### Relational Databases: PostgreSQL & ClickHouse
+
+**PostgreSQL:** Port 5432 (internal only)
+
+**Purpose:** Langfuse metadata storage and user management.
+
+**ClickHouse:** Ports 8123 (HTTP), 9000 (Native)
+
+**Purpose:** Langfuse analytics backend for fast metric aggregation.
+
+**Environment Variables:**
+```bash
+# PostgreSQL (managed by docker-compose)
+POSTGRES_USER=langfuse
+POSTGRES_PASSWORD=langfuse
+POSTGRES_DB=langfuse
+
+# ClickHouse (managed by docker-compose)
+CLICKHOUSE_USER=default
+CLICKHOUSE_PASSWORD=clickhouse_password
+```
+
+---
+
+### Service Dependencies
+
+```mermaid
+graph TD
+    A[User Query] --> B[RAG Pipeline]
+    B --> C[Qdrant<br/>Vector Search]
+    B --> D[Neo4j<br/>Graph Traversal]
+    B --> E[Redis<br/>Caching]
+    B --> F[LLM Provider<br/>(OpenAI/DeepSeek/Ollama)]
+    F --> G[Langfuse<br/>Observability]
+    C --> H[Phoenix<br/>Evaluation]
+    D --> H
+```
+
+### Starting All Services
+
+```bash
+# Start infrastructure
+docker compose up -d
+
+# Verify services are healthy
+docker compose ps
+
+# Wait for services to be ready (typically 60-90 seconds for all)
+python scripts/setup.py
+
+# Or check health manually
+curl http://localhost:6333/readyz     # Qdrant
+curl http://localhost:7474           # Neo4j
+redis-cli ping                       # Redis
+curl http://localhost:3000/api/health # Langfuse
+curl http://localhost:6006/health    # Phoenix
+ollama list                          # Ollama
+```
 
 ## Development
 
