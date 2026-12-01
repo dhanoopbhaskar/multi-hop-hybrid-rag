@@ -551,7 +551,7 @@ graph TD
     B --> C[Qdrant<br/>Vector Search]
     B --> D[Neo4j<br/>Graph Traversal]
     B --> E[Redis<br/>Caching]
-    B --> F[LLM Provider<br/>(OpenAI/DeepSeek/Ollama)]
+    B --> F["LLM Provider<br/>(OpenAI/DeepSeek/Ollama)"]
     F --> G[Langfuse<br/>Observability]
     C --> H[Phoenix<br/>Evaluation]
     D --> H
